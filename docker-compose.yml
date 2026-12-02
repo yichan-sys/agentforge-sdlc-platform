@@ -1,0 +1,64 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      AGENTFORGE_LLM_PROVIDER: ${AGENTFORGE_LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AGENTFORGE_STATE_BACKEND: postgres
+      DATABASE_URL: postgresql://agentforge:agentforge@postgres:5432/agentforge
+      AGENTFORGE_QUEUE_BACKEND: celery
+      REDIS_URL: redis://redis:6379/0
+      AGENTFORGE_SANDBOX_MODE: docker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["uvicorn", "agentforge.api.fastapi_app:app", "--host", "0.0.0.0", "--port", "8080"]
+
+  worker:
+    build: .
+    environment:
+      AGENTFORGE_LLM_PROVIDER: ${AGENTFORGE_LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AGENTFORGE_STATE_BACKEND: postgres
+      DATABASE_URL: postgresql://agentforge:agentforge@postgres:5432/agentforge
+      AGENTFORGE_QUEUE_BACKEND: celery
+      REDIS_URL: redis://redis:6379/0
+      AGENTFORGE_SANDBOX_MODE: docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["celery", "-A", "agentforge.queue.celery_app:celery_app", "worker", "--loglevel=info"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentforge
+      POSTGRES_PASSWORD: agentforge
+      POSTGRES_DB: agentforge
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5

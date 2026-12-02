@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentForge | Autonomous SDLC Control Plane</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">AF</div>
+      <div>
+        <div class="brand-title">AgentForge</div>
+        <div class="brand-sub">Ticket-to-Deploy Multi-Agent SDLC Control Plane</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="submit">提交任務 (New Ticket)</button>
+      <button class="tab" data-tab="runs">執行紀錄 (Runs) <span class="nav-count" id="nav-runs-count">0</span></button>
+      <button class="tab" data-tab="traces">Traces &amp; RBAC</button>
+      <button class="tab" data-tab="evals">Eval Harness</button>
+      <button class="tab" data-tab="architecture">Architecture</button>
+    </nav>
+    <div class="health-strip" id="health-strip">
+      <span class="pill">Connecting...</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: NEW TICKET INTAKE -->
+    <section id="tab-submit" class="tab-panel active">
+      <div class="submit-shell">
+        <div class="card submit-card">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow">TICKET INTAKE</div>
+              <h1>提交 Ticket 啟動 Multi-Agent 開發流水線</h1>
+              <p class="muted">提交後將自動跳轉至「執行紀錄 (Runs)」頁面，即時追蹤 6 個 Agent 的執行狀態與沙盒產物。</p>
+            </div>
+            <button type="button" class="btn secondary" onclick="switchTab('runs')">查看現有執行紀錄 →</button>
+          </div>
+
+          <div class="sample-bar">
+            <span class="muted">快速載入範例：</span>
+            <div class="sample-buttons" id="sample-ticket-buttons"></div>
+          </div>
+
+          <form id="ticket-form" class="form-stack">
+            <label>
+              Ticket 標題
+              <input type="text" id="ticket-title" required placeholder="例如：支援日圓與韓元租車報價換算" />
+            </label>
+            <label>
+              需求描述與驗收條件
+              <textarea id="ticket-desc" rows="5" placeholder="描述需求細節；若加入 [simulate_review_bounce] 可觸發 Reviewer 退回 Coder 修正流程"></textarea>
+            </label>
+            <div class="form-row">
+              <label>
+                來源系統
+                <select id="ticket-source">
+                  <option value="jira">Jira</option>
+                  <option value="linear">Linear</option>
+                  <option value="github">GitHub Issue</option>
+                </select>
+              </label>
+              <label>
+                LLM Provider
+                <select id="ticket-provider">
+                  <option value="mock">Mock Replay (Local Sandbox)</option>
+                  <option value="gemini_cli">Local Gemini CLI (gemini -p)</option>
+                  <option value="claude_cli">Local Claude CLI (claude -p)</option>
+                  <option value="anthropic">Anthropic Claude API</option>
+                  <option value="openai">OpenAI API</option>
+                </select>
+              </label>
+            </div>
+            <div class="submit-actions">
+              <button type="submit" id="submit-ticket-btn" class="btn primary large">建立並執行 Pipeline →</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card pipeline-preview-card">
+          <h3>即將執行的 6 階段 SDLC 流水線</h3>
+          <div class="mini-flow">
+            <div class="mini-step"><strong>1. Research</strong><span>唯讀分析影響範圍</span></div>
+            <div class="mini-step"><strong>2. Planner</strong><span>拆解實作與回滾計畫</span></div>
+            <div class="mini-step"><strong>3. Coder</strong><span>Sandbox 寫碼與單元測試</span></div>
+            <div class="mini-step"><strong>4. Reviewer</strong><span>審查品質，未過自動退回</span></div>
+            <div class="mini-step"><strong>5. QA</strong><span>全套回歸測試驗證</span></div>
+            <div class="mini-step"><strong>6. HITL &amp; Deploy</strong><span>人工核准後開立 PR</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: RUNS MONITOR & INSPECTOR -->
+    <section id="tab-runs" class="tab-panel">
+      <div class="runs-layout">
+        <aside class="card runs-sidebar">
+          <div class="section-head">
+            <h3>執行紀錄 (Runs)</h3>
+            <div class="sidebar-actions">
+              <button class="btn tiny primary" onclick="switchTab('submit')">+ 新任務</button>
+              <button class="btn tiny" id="refresh-runs-btn">重新整理</button>
+            </div>
+          </div>
+          <div id="runs-list" class="runs-list"></div>
+        </aside>
+
+        <div class="runs-main">
+          <div id="run-detail-empty" class="card">
+            尚無選取的執行紀錄，請從左側選擇一筆 Run，或前往 <button class="btn tiny primary" onclick="switchTab('submit')">提交任務</button>。
+          </div>
+          <div id="run-detail" class="hidden">
+            <div class="card">
+              <div class="section-head">
+                <div>
+                  <div class="eyebrow" id="detail-meta">RUN</div>
+                  <h2 id="detail-title">Ticket Title</h2>
+                </div>
+                <span class="status-badge" id="detail-status">PENDING</span>
+              </div>
+              <div class="metrics-row" id="detail-metrics"></div>
+              <div class="stage-stepper" id="stage-stepper"></div>
+
+              <div id="running-banner" class="running-banner hidden">
+                <div class="running-head">
+                  <span class="pulse-dot"></span>
+                  <strong id="running-title">流水線正在執行中...</strong>
+                  <span class="muted" id="running-elapsed">0s</span>
+                </div>
+                <div id="live-feed" class="live-feed"></div>
+              </div>
+
+              <div id="hitl-banner" class="hitl-banner hidden">
+                <div>
+                  <strong>Human-in-the-Loop 核准閘道：</strong>
+                  自動化測試與 Code Review 已通過，等待工程師確認是否開立 PR 並發送部署通知。
+                </div>
+                <div class="hitl-actions">
+                  <input type="text" id="hitl-note" placeholder="審核備註 (選填，例如：LGTM)" />
+                  <button class="btn ok" id="approve-btn">核准並部署 PR</button>
+                  <button class="btn danger" id="reject-btn">退回 / 拒絕</button>
+                </div>
+              </div>
+              <div id="error-banner" class="error-banner hidden"></div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <h3>Blackboard 共享狀態產物</h3>
+                <div id="blackboard-view" class="blackboard-view"></div>
+              </div>
+              <div class="card">
+                <h3>Sandbox 隔離工作區檔案</h3>
+                <div id="workspace-files" class="file-list"></div>
+                <pre id="file-preview" class="code-preview">點選上方檔案即可檢視 Agent 在隔離 Sandbox 內產生與驗證的程式碼。</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TRACES & RBAC -->
+    <section id="tab-traces" class="tab-panel">
+      <div class="card">
+        <div class="section-head">
+          <h2>Distributed Trace Waterfall &amp; 成本追蹤</h2>
+          <span class="muted" id="trace-run-label">顯示當前選取 Run 的完整 Span 紀錄</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Agent</th>
+                <th>Kind</th>
+                <th>Span Name</th>
+                <th>Status</th>
+                <th>Latency (ms)</th>
+                <th>Tokens (In / Out)</th>
+                <th>Cost (USD)</th>
+              </tr>
+            </thead>
+            <tbody id="trace-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Agent 最小權限工具矩陣 (Least-Privilege RBAC)</h2>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Stage / Agent</th>
+                <th>職責定位</th>
+                <th>允許的工具 (Tool Allowlist)</th>
+                <th>強制 I/O Contract Keys</th>
+                <th>HITL</th>
+              </tr>
+            </thead>
+            <tbody id="rbac-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: EVAL HARNESS -->
+    <section id="tab-evals" class="tab-panel">
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2>Agent Eval Harness（自動化品質與安全評估）</h2>
+            <p class="muted">驗證端到端 Ticket 交付率、Review 退回自癒迴圈、RBAC 越權攔截率與 Sandbox 隔離防護。</p>
+          </div>
+          <button class="btn primary" id="run-eval-btn">立即執行 Eval Suite</button>
+        </div>
+        <div class="metrics-row" id="eval-summary-cards"></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Case ID</th>
+                <th>測試項目</th>
+                <th>結果</th>
+                <th>Tokens</th>
+                <th>Cost (USD)</th>
+                <th>觀察細節</th>
+              </tr>
+            </thead>
+            <tbody id="eval-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SYSTEM ARCHITECTURE -->
+    <section id="tab-architecture" class="tab-panel">
+      <div class="card">
+        <div class="section-head">
+          <h2>Platform Architecture（Ticket → PR → Review → QA → HITL → Deploy）</h2>
+          <span class="muted">Ports &amp; Adapters · Native ReAct Engine · PostgreSQL / SQLite · Celery / Local Queue · Docker Sandbox</span>
+        </div>
+        <div class="arch-diagram">
+          <div class="arch-node">
+            <div class="node-title">1. Ticket Intake</div>
+            <div class="node-sub">Jira / Linear / API</div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-node">
+            <div class="node-title">2. Task Queue</div>
+            <div class="node-sub">Local Worker / Celery+Redis</div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-node highlight">
+            <div class="node-title">3. Multi-Agent Pipeline</div>
+            <div class="node-sub">Research → Plan → Code ↔ Review → QA</div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-node warn">
+            <div class="node-title">4. HITL Gate</div>
+            <div class="node-sub">Slack + 人工核准</div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-node ok">
+            <div class="node-title">5. Deployer</div>
+            <div class="node-sub">GitHub PR + 通知</div>
+          </div>
+        </div>
+        <div class="infra-strip">
+          <div class="infra-box"><strong>Shared Blackboard State：</strong> SQLite WAL / PostgreSQL 版本化共享狀態層</div>
+          <div class="infra-box"><strong>Execution Sandbox：</strong> Path Traversal 防護 + 指令白名單 + Docker <code>--network=none</code></div>
+          <div class="infra-box"><strong>Native Agent Runtime：</strong> 原生 HTTP Function Calling + Bounded ReAct + JSON I/O Contract</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>核心系統設計原則</h2>
+        <ul class="bullet-list">
+          <li><strong>原生 Agent 執行引擎（<code>agentforge.llm</code> &amp; <code>agentforge.agents.runtime</code>）：</strong> 直接以 HTTP / CLI Function Calling 實作 ReAct 迴圈，精準掌控 <code>max_steps</code>、錯誤退避重試與每步 Token 預算。</li>
+          <li><strong>強契約與最小權限（<code>agentforge.agents.tools</code>）：</strong> 每個 Agent 綁定獨立工具白名單與 JSON 輸出欄位契約，越權操作立即攔截並產生稽核 Span。</li>
+          <li><strong>可恢復任務生命週期（<code>agentforge.pipeline</code>）：</strong> 支援 <code>PENDING → RUNNING → RETRYING → WAITING_APPROVAL → COMPLETED / REJECTED / FAILED</code> 狀態機與斷點續跑。</li>
+          <li><strong>可觀測與持續評估（<code>agentforge.observability</code> &amp; <code>agentforge.evals</code>）：</strong> 完整紀錄每階段延遲、Token 成本並透過 Eval Harness 防止回歸。</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
