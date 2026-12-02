@@ -1,0 +1,43 @@
+name: CI — Unit Tests & Eval Harness
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit test suite (zero external dependencies)
+        env:
+          PYTHONPATH: src
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run Eval Harness & enforce 100% pass / RBAC policy block rate
+        env:
+          PYTHONPATH: src
+        run: |
+          python3 -c '
+          import json
+          from agentforge.config import Settings
+          from agentforge.evals.harness import EvalHarness
+
+          report = EvalHarness(Settings.from_env()).run_suite()
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          assert report["pass_rate_pct"] == 100.0, f"Expected 100% pass rate, got {report}"
+          assert report["policy_block_rate_pct"] == 100.0, f"Expected 100% policy block rate, got {report}"
+          '
